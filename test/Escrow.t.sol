@@ -205,6 +205,105 @@ contract EscrowTest is Test {
         assertEq(localEscrow.amountDeposited(), 1 ether);
         assertEq(address(localEscrow).balance, 1 ether);
     }
+
+    function _disputedEscrow(address sellerAddr) internal returns (Escrow e) {
+        vm.deal(buyer, 1 ether);
+        e = new Escrow(buyer, sellerAddr, arbiter);
+        vm.prank(buyer);
+        e.fund{value: 1 ether}();
+        vm.prank(buyer);
+        e.raiseDispute();
+    }
+
+    function testCannotRaiseDisputeTwice() public {
+        Escrow e = _disputedEscrow(makeAddr("seller"));
+        vm.prank(buyer);
+        vm.expectRevert("Not funded");
+        e.raiseDispute();
+    }
+
+    function testCannotRaiseDisputeBeforeFunding() public {
+        Escrow e = new Escrow(buyer, makeAddr("seller"), arbiter);
+        vm.prank(buyer);
+        vm.expectRevert("Not funded");
+        e.raiseDispute();
+    }
+
+    function testCannotRaiseDisputeAfterRelease() public {
+        address sellerAddr = makeAddr("seller");
+        vm.deal(buyer, 1 ether);
+        Escrow e = new Escrow(buyer, sellerAddr, arbiter);
+        vm.startPrank(buyer);
+        e.fund{value: 1 ether}();
+        e.releaseFunds();
+        vm.expectRevert("Not funded");
+        e.raiseDispute();
+        vm.stopPrank();
+    }
+
+    function testArbiterCanResolveToSeller() public {
+        address sellerAddr = makeAddr("seller");
+        Escrow e = _disputedEscrow(sellerAddr);
+        vm.prank(arbiter);
+        e.resolveToSeller();
+        assertEq(uint256(e.status()), uint256(Escrow.State.Completed));
+        assertEq(e.amountDeposited(), 0);
+        assertEq(sellerAddr.balance, 1 ether);
+        assertEq(address(e).balance, 0);
+    }
+
+    function testArbiterCanResolveToBuyer() public {
+        Escrow e = _disputedEscrow(makeAddr("seller"));
+        vm.prank(arbiter);
+        e.resolveToBuyer();
+        assertEq(uint256(e.status()), uint256(Escrow.State.Refunded));
+        assertEq(e.amountDeposited(), 0);
+        assertEq(buyer.balance, 1 ether);
+        assertEq(address(e).balance, 0);
+    }
+
+    function testNonArbiterCannotResolve() public {
+        address sellerAddr = makeAddr("seller");
+        Escrow e = _disputedEscrow(sellerAddr);
+
+        vm.prank(buyer);
+        vm.expectRevert("Only arbiter can resolve");
+        e.resolveToBuyer();
+
+        vm.prank(sellerAddr);
+        vm.expectRevert("Only arbiter can resolve");
+        e.resolveToSeller();
+    }
+
+    function testCannotResolveWithoutDispute() public {
+        vm.deal(buyer, 1 ether);
+        Escrow e = new Escrow(buyer, makeAddr("seller"), arbiter);
+        vm.prank(buyer);
+        e.fund{value: 1 ether}();
+
+        vm.prank(arbiter);
+        vm.expectRevert("Not disputed");
+        e.resolveToSeller();
+    }
+
+    function testCannotResolveTwice() public {
+        Escrow e = _disputedEscrow(makeAddr("seller"));
+        vm.startPrank(arbiter);
+        e.resolveToSeller();
+        vm.expectRevert("Not disputed");
+        e.resolveToBuyer();
+        vm.stopPrank();
+    }
+
+    function testResolveRevertsIfSellerRejectsETH() public {
+        RejectEther rejecter = new RejectEther();
+        Escrow e = _disputedEscrow(address(rejecter));
+        vm.prank(arbiter);
+        vm.expectRevert("Transfer failed");
+        e.resolveToSeller();
+        // state rolled back, arbiter can still refund the buyer
+        assertEq(uint256(e.status()), uint256(Escrow.State.Disputed));
+    }
 }
 
 contract RejectEther {

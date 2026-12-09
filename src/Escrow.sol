@@ -51,4 +51,24 @@ contract Escrow {
         require(status == State.Funded, "Not funded");
         status = State.Disputed;
     }
+
+    function resolveToSeller() external {
+        require(msg.sender == arbiter, "Only arbiter can resolve");
+        require(status == State.Disputed, "Not disputed");
+        uint256 amount = amountDeposited;
+        amountDeposited = 0;
+        status = State.Completed;
+        (bool success,) = payable(seller).call{value: amount}("");
+        require(success, "Transfer failed");
+    }
+
+    function resolveToBuyer() external {
+        require(msg.sender == arbiter, "Only arbiter can resolve");
+        require(status == State.Disputed, "Not disputed");
+        uint256 amount = amountDeposited;
+        amountDeposited = 0;
+        status = State.Refunded;
+        (bool success,) = payable(buyer).call{value: amount}("");
+        require(success, "Transfer failed");
+    }
 }
