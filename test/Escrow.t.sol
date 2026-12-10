@@ -373,6 +373,29 @@ contract EscrowTest is Test {
         assertEq(cei.amountDeposited(), 0);
         assertEq(uint256(cei.status()), uint256(CEITestEscrow.State.Completed));
     }
+
+    function testMaliciousSellerCannotResolveSameDisputeTwice() public {
+        MaliciousSeller ms = new MaliciousSeller(address(0));
+        Escrow e = new Escrow(buyer, address(ms), arbiter);
+        ms.setEscrow(address(e));
+
+        vm.deal(buyer, 1 ether);
+        vm.prank(buyer);
+        e.fund{value: 1 ether}();
+
+        vm.prank(buyer);
+        e.raiseDispute();
+
+        vm.prank(arbiter);
+        e.resolveToSeller();
+
+        vm.prank(arbiter);
+        vm.expectRevert("Not disputed");
+        e.resolveToSeller();
+
+        assertEq(address(ms).balance, 1 ether);
+        assertEq(address(e).balance, 0);
+    }
 }
 
 contract RejectEther {
