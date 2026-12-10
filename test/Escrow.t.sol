@@ -304,10 +304,99 @@ contract EscrowTest is Test {
         // state rolled back, arbiter can still refund the buyer
         assertEq(uint256(e.status()), uint256(Escrow.State.Disputed));
     }
+
+    function testSellerCannotCallResolveToSeller() public {
+        // Deploy malicious seller
+        MaliciousSeller maliciousSeller = new MaliciousSeller(address(escrow));
+
+        // Create escrow with malicious seller
+        Escrow maliciousEscrow = new Escrow(buyer, address(maliciousSeller), arbiter);
+        maliciousSeller.setEscrow(address(maliciousEscrow));
+
+        // Buyer funds escrow
+        vm.deal(buyer, 1 ether);
+        vm.prank(buyer);
+        maliciousEscrow.fund{value: 1 ether}();
+
+        // Buyer raises dispute
+        vm.prank(buyer);
+        maliciousEscrow.raiseDispute();
+
+        // Arbiter resolves dispute
+        vm.prank(arbiter);
+        maliciousEscrow.resolveToSeller();
+
+        // Verify final state
+        assertEq(uint256(maliciousEscrow.status()), uint256(Escrow.State.Completed));
+        assertEq(maliciousEscrow.amountDeposited(), 0);
+        assertEq(address(maliciousEscrow).balance, 0);
+        assertEq(address(maliciousSeller).balance, 1 ether);
+    }
+
+    function testBuyerCannotReleaseFundsDuringRefund() public {
+        MaliciousBuyer mb = new MaliciousBuyer(address(0));
+        Escrow e = new Escrow(address(mb), seller, arbiter);
+        mb.setEscrow(address(e));
+
+        vm.deal(address(mb), 1 ether);
+        vm.prank(address(mb));
+        e.fund{value: 1 ether}();
+
+        vm.prank(address(mb));
+        e.raiseDispute();
+
+        vm.prank(arbiter);
+        e.resolveToBuyer();
+
+        assertEq(uint256(e.status()), uint256(Escrow.State.Refunded));
+        assertEq(e.amountDeposited(), 0);
+        assertEq(address(e).balance, 0);
+        assertEq(address(mb).balance, 1 ether);
+    }
 }
 
 contract RejectEther {
     receive() external payable {
         revert("I reject ETH");
+    }
+}
+
+contract MaliciousBuyer {
+    Escrow public escrow;
+
+    constructor(address _escrowAddress) {
+        escrow = Escrow(_escrowAddress);
+    }
+
+    function attack() external {
+        escrow.raiseDispute();
+    }
+
+    receive() external payable {
+        if (msg.sender == address(escrow)) {
+            try escrow.releaseFunds() {} catch {}
+        }
+    }
+
+    function setEscrow(address _escrowAddress) external {
+        escrow = Escrow(_escrowAddress);
+    }
+}
+
+contract MaliciousSeller {
+    Escrow public escrow;
+
+    constructor(address _escrowAddress) {
+        escrow = Escrow(_escrowAddress);
+    }
+
+    function setEscrow(address _e) external {
+        escrow = Escrow(_e);
+    }
+
+    receive() external payable {
+        if (msg.sender == address(escrow)) {
+            try escrow.resolveToSeller() {} catch {}
+        }
     }
 }
