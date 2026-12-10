@@ -353,6 +353,26 @@ contract EscrowTest is Test {
         assertEq(address(e).balance, 0);
         assertEq(address(mb).balance, 1 ether);
     }
+
+    function testCEIBlocksReentrantRelease() public {
+        CEIMaliciousSeller attacker = new CEIMaliciousSeller(address(0));
+        CEITestEscrow cei = new CEITestEscrow(address(attacker));
+        attacker.setEscrow(address(cei));
+
+        vm.deal(address(this), 1 ether);
+        cei.fund{value: 1 ether}();
+
+        // Extra ETH so a reentrant payout would succeed if the order were wrong
+        vm.deal(address(cei), 3 ether);
+
+        attacker.attack();
+
+        assertTrue(attacker.reentryBlocked());
+        assertEq(address(attacker).balance, 1 ether);
+        assertEq(address(cei).balance, 2 ether);
+        assertEq(cei.amountDeposited(), 0);
+        assertEq(uint256(cei.status()), uint256(CEITestEscrow.State.Completed));
+    }
 }
 
 contract RejectEther {
