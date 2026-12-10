@@ -400,3 +400,66 @@ contract MaliciousSeller {
         }
     }
 }
+
+contract CEITestEscrow {
+    enum State {
+        Created,
+        Funded,
+        Completed
+    }
+
+    address public immutable seller;
+    uint256 public amountDeposited;
+    State public status;
+
+    constructor(address _seller) {
+        seller = _seller;
+    }
+
+    function fund() external payable {
+        require(status == State.Created, "Already funded");
+        require(msg.value > 0, "Must send ETH");
+
+        amountDeposited = msg.value;
+        status = State.Funded;
+    }
+
+    function releaseFunds() external {
+        require(status == State.Funded, "Not funded");
+
+        uint256 amount = amountDeposited;
+
+        // Effects: update state before sending ETH
+        amountDeposited = 0;
+        status = State.Completed;
+
+        // Interaction: send ETH to seller
+        (bool success,) = payable(seller).call{value: amount}("");
+        require(success, "Transfer failed");
+    }
+}
+
+contract CEIMaliciousSeller {
+    CEITestEscrow public escrow;
+    bool public reentryBlocked;
+
+    constructor(address _escrowAddress) {
+        escrow = CEITestEscrow(_escrowAddress);
+    }
+
+    function setEscrow(address _escrowAddress) external {
+        escrow = CEITestEscrow(_escrowAddress);
+    }
+
+    function attack() external {
+        escrow.releaseFunds();
+    }
+
+    receive() external payable {
+        if (msg.sender == address(escrow)) {
+            (bool success,) = address(escrow).call(abi.encodeWithSignature("releaseFunds()"));
+
+            reentryBlocked = !success;
+        }
+    }
+}
